@@ -5,6 +5,17 @@ the visual playhead and the optional metronome click).
 GUI/audio code has no meaningful pytest coverage -- it's verified by
 actually running the app. The logic it depends on (PlaybackClock,
 compute_timed_notes, frames_to_ms) is unit tested separately.
+
+To build a standalone executable (no dev environment/venv needed to run it):
+    .venv\Scripts\python.exe -m PyInstaller --name guitar-tab-playback \
+        --windowed --onedir --noconfirm guitar_tabs/app.py
+Output lands in dist/guitar-tab-playback/. Run it as:
+    dist\guitar-tab-playback\guitar-tab-playback.exe path\to\file.pdf
+Verified working (PyInstaller 6.22.2): window opens, PDF parses, notes
+render, and all controls (Play, speed, Metronome, Loop, Save) function.
+sounddevice and pdfminer (pdfplumber's dependency) both have hooks bundled
+in pyinstaller-hooks-contrib, already a project dependency -- no extra
+--collect-data flags were needed.
 """
 
 from __future__ import annotations
