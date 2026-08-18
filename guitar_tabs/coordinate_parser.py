@@ -13,6 +13,7 @@ the original plan got wrong:
 from __future__ import annotations
 
 import bisect
+from dataclasses import dataclass
 from statistics import mean, median
 from typing import Callable, TypeVar
 
@@ -39,6 +40,11 @@ CHORD_TOLERANCE_FRACTION_OF_MEDIAN_GAP = 0.3
 DIGIT_MERGE_MAX_GAP = 8.0
 
 NOTE_CHARACTERS = frozenset("0123456789X")
+
+# How far past the '=' character's right edge a digit may start and still
+# count as part of the same tempo marking (there's a space glyph in
+# between in the real fixture, so this is looser than DIGIT_MERGE_MAX_GAP).
+TEMPO_DIGIT_LOOKAHEAD = 20.0
 
 TAB_STAFF_LINE_COUNT = 6
 # How much the gaps between 6 candidate staff lines may vary and still count
@@ -233,6 +239,40 @@ def extract_note_events_for_system(
             )
 
     return tuple(sorted(notes, key=lambda n: n.source_x))
+
+
+@dataclass(frozen=True)
+class TempoReading:
+    x0: float
+    top: float
+    bpm: float
+
+
+def find_tempo_markings(chars: list[dict]) -> list[TempoReading]:
+    """Find every tempo marking on a page.
+
+    The tempo mark's note-symbol glyph (confirmed by inspection: rendered
+    from the GPBravura font) is not extractable as plain text, but the
+    "= 130" that follows it is: an '=' character followed by adjacent digit
+    characters on the same line. Mapping a reading's position to a measure
+    index is left to the caller, once system/measure layout is known.
+    """
+    equals_chars = [c for c in chars if c["text"] == "="]
+
+    readings = []
+    for eq in equals_chars:
+        nearby_digits = [
+            c
+            for c in chars
+            if abs(c["top"] - eq["top"]) < 1.0
+            and c["text"].isdigit()
+            and 0 < (c["x0"] - eq["x1"]) <= TEMPO_DIGIT_LOOKAHEAD
+        ]
+        if not nearby_digits:
+            continue
+        first_token_x, first_token_text = min(merge_digit_tokens(nearby_digits), key=lambda t: t[0])
+        readings.append(TempoReading(x0=eq["x0"], top=eq["top"], bpm=float(first_token_text)))
+    return readings
 
 
 def group_notes_into_measures(

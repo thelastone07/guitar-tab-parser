@@ -7,6 +7,7 @@ from guitar_tabs.coordinate_parser import (
     extract_note_events_for_system,
     find_measure_boundaries,
     find_tab_staff_systems,
+    find_tempo_markings,
     group_notes_into_measures,
     merge_digit_tokens,
 )
@@ -211,3 +212,27 @@ def test_group_notes_into_measures_splits_by_barline_position():
     assert [n.source_x for n in measures[2].notes] == [250.0]
     assert [n.source_x for n in measures[3].notes] == [350.0]
     assert [m.index for m in measures] == [0, 1, 2, 3]
+
+
+def test_find_tempo_markings_reads_real_130_bpm_marking():
+    # Confirmed by direct inspection: the tempo mark's note-symbol glyph
+    # isn't extractable as text, but the "= 130" that follows it is plain
+    # text -- an '=' character followed by adjacent digit characters.
+    with pdfplumber.open(FIXTURE_PATH) as pdf:
+        chars = pdf.pages[0].chars
+
+    readings = find_tempo_markings(chars)
+
+    assert len(readings) == 1
+    assert readings[0].bpm == 130.0
+
+
+def test_find_tempo_markings_ignores_unrelated_equals_signs():
+    chars = [
+        {"text": "=", "x0": 10.0, "x1": 15.0, "top": 50.0},
+        {"text": "A", "x0": 20.0, "x1": 24.0, "top": 50.0},
+    ]
+
+    readings = find_tempo_markings(chars)
+
+    assert readings == []
