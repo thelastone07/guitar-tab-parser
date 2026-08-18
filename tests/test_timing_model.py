@@ -9,7 +9,11 @@ from guitar_tabs.schema import (
     TempoMarker,
     TimeSignatureMarker,
 )
-from guitar_tabs.timing_model import compute_click_times_ms, compute_timed_notes
+from guitar_tabs.timing_model import (
+    compute_click_times_ms,
+    compute_timed_notes,
+    measure_time_bounds_ms,
+)
 
 FIXTURE_PATH = "tests/fixtures/hikaru_nara_easy.pdf"
 
@@ -191,3 +195,32 @@ def test_compute_click_times_handles_a_pickup_measure():
     pickup_duration_ms = 0.25 * (60000.0 / 120.0)
     assert clicks[0] == 0.0
     assert clicks[1] == pickup_duration_ms  # first click of measure 1
+
+
+def test_measure_time_bounds_returns_start_and_end_of_a_single_measure():
+    # 4/4 at 120 BPM: each measure is 2000ms.
+    piece = _piece(
+        measures=[
+            Measure(index=0, notes=()),
+            Measure(index=1, notes=()),
+            Measure(index=2, notes=()),
+        ],
+        tempo_markers=[TempoMarker(measure_index=0, bpm=120.0)],
+    )
+
+    assert measure_time_bounds_ms(piece, 0) == (0.0, 2000.0)
+    assert measure_time_bounds_ms(piece, 1) == (2000.0, 4000.0)
+    assert measure_time_bounds_ms(piece, 2) == (4000.0, 6000.0)
+
+
+def test_measure_time_bounds_matches_real_piece_first_played_note():
+    # Every entry in compute_timed_notes' output already corresponds to a
+    # real note (empty measures contribute none), so timed[0] is the
+    # earliest real note in the piece.
+    piece = parse_pdf(FIXTURE_PATH)
+    first_played = compute_timed_notes(piece)[0]
+
+    start_ms, end_ms = measure_time_bounds_ms(piece, first_played.measure_index)
+
+    assert start_ms == first_played.start_ms
+    assert end_ms > start_ms

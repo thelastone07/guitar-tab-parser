@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QSlider,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -33,7 +34,11 @@ from PySide6.QtWidgets import (
 from guitar_tabs.audio_clock import AudioClock
 from guitar_tabs.pdf_pipeline import parse_pdf
 from guitar_tabs.playback_clock import PlaybackClock
-from guitar_tabs.timing_model import compute_click_times_ms, compute_timed_notes
+from guitar_tabs.timing_model import (
+    compute_click_times_ms,
+    compute_timed_notes,
+    measure_time_bounds_ms,
+)
 
 PIXELS_PER_MS = 0.15
 STRING_ROW_HEIGHT = 24
@@ -45,6 +50,7 @@ class PlaybackWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"Guitar Tab Playback — {piece.title}")
 
+        self.piece = piece
         self.timed_notes = compute_timed_notes(piece)
         self.playback_clock = PlaybackClock()
         self.audio_clock = AudioClock(
@@ -73,11 +79,27 @@ class PlaybackWindow(QMainWindow):
         self.metronome_checkbox = QCheckBox("Metronome")
         self.metronome_checkbox.toggled.connect(self._on_metronome_toggled)
 
+        last_measure_index = max((m.index for m in piece.measures), default=0)
+        self.loop_checkbox = QCheckBox("Loop")
+        self.loop_checkbox.toggled.connect(self._on_loop_changed)
+        self.loop_start_spinbox = QSpinBox()
+        self.loop_start_spinbox.setRange(0, last_measure_index)
+        self.loop_start_spinbox.valueChanged.connect(self._on_loop_changed)
+        self.loop_end_spinbox = QSpinBox()
+        self.loop_end_spinbox.setRange(0, last_measure_index)
+        self.loop_end_spinbox.setValue(last_measure_index)
+        self.loop_end_spinbox.valueChanged.connect(self._on_loop_changed)
+
         controls = QHBoxLayout()
         controls.addWidget(self.play_button)
         controls.addWidget(self.speed_slider)
         controls.addWidget(self.speed_label)
         controls.addWidget(self.metronome_checkbox)
+        controls.addWidget(self.loop_checkbox)
+        controls.addWidget(QLabel("measures"))
+        controls.addWidget(self.loop_start_spinbox)
+        controls.addWidget(QLabel("to"))
+        controls.addWidget(self.loop_end_spinbox)
         controls.addStretch()
 
         central = QWidget()
@@ -118,6 +140,16 @@ class PlaybackWindow(QMainWindow):
 
     def _on_metronome_toggled(self, checked: bool) -> None:
         self.audio_clock.metronome_enabled = checked
+
+    def _on_loop_changed(self) -> None:
+        if not self.loop_checkbox.isChecked():
+            self.playback_clock.set_loop(None, None)
+            return
+        start_index = min(self.loop_start_spinbox.value(), self.loop_end_spinbox.value())
+        end_index = max(self.loop_start_spinbox.value(), self.loop_end_spinbox.value())
+        start_ms, _ = measure_time_bounds_ms(self.piece, start_index)
+        _, end_ms = measure_time_bounds_ms(self.piece, end_index)
+        self.playback_clock.set_loop(start_ms, end_ms)
 
     def _on_tick(self) -> None:
         piece_ms = self.playback_clock.piece_time_ms(self.audio_clock.now_ms())

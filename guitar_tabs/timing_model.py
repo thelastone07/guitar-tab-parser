@@ -82,6 +82,26 @@ def compute_click_times_ms(piece: Piece) -> tuple[float, ...]:
     return tuple(click_times)
 
 
+def measure_time_bounds_ms(piece: Piece, measure_index: int) -> tuple[float, float]:
+    """(start_ms, end_ms) for a single measure, for wiring loop-section
+    (4.4) up to PlaybackClock.set_loop -- uses the same tempo/time-signature
+    resolution as compute_timed_notes, so it stays consistent with it."""
+    cursor_ms = 0.0
+    for measure in piece.measures:
+        bpm = _active_value(measure.index, piece.tempo_markers, DEFAULT_BPM, key=lambda m: m.bpm)
+        time_signature = _active_value(
+            measure.index,
+            piece.time_signature_markers,
+            DEFAULT_TIME_SIGNATURE,
+            key=lambda m: (m.numerator, m.denominator),
+        )
+        duration_ms = _measure_duration_ms(measure, bpm, time_signature)
+        if measure.index == measure_index:
+            return (cursor_ms, cursor_ms + duration_ms)
+        cursor_ms += duration_ms
+    raise ValueError(f"measure {measure_index} not found in piece")
+
+
 def _quarter_note_beat_count(measure: Measure, time_signature: tuple[int, int]) -> float:
     if measure.beat_count_override is not None:
         return float(measure.beat_count_override)
