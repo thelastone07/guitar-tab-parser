@@ -210,10 +210,17 @@ def extract_note_events_for_system(
     """Build NoteEvents for one tab-staff system from its nearby characters.
 
     Technique markers (hammer-on, pull-off, slide, bend) are drawn as vector
-    curves in this export format, not as text characters (confirmed by
-    inspection: curve objects exist near note positions, but no h/p/b/~ text
-    appears). Curve-based technique detection is not yet implemented, so
-    every note's techniques set is empty except DEAD_NOTE for muted ('X')
+    curves in this export format, not as text characters -- and a deeper
+    investigation (inspecting actual curve path data, not just bounding
+    boxes) found this isn't a reliably classifiable signal: most curves
+    near notes turned out to be decorative glyphs (the "TAB" clef symbol,
+    drawn as filled letter-shaped paths; a repeating ornamental bracket at
+    the start of each system), and the sparse handful of wider, arc-like
+    candidates (~8 of ~30 systems, 1-2 each) turned out to be perfectly
+    straight lines on inspection, not the curved slur shapes a hammer-on/
+    pull-off arc would have. Building a classifier on this signal risks
+    fabricating technique labels, which is worse than omitting them.
+    Every note's techniques set is empty except DEAD_NOTE for muted ('X')
     notes, which IS a plain text character.
     """
     note_chars = [c for c in chars if c["text"] in NOTE_CHARACTERS]
