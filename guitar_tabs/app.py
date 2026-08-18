@@ -59,6 +59,8 @@ PIXELS_PER_MS = 0.15
 STRING_ROW_HEIGHT = 24
 UI_REFRESH_MS = 16  # ~60fps redraw of the playhead; not the timing source
 MANUALLY_CORRECTED_COLOR = QColor("darkorange")
+CHORD_LABEL_Y = -22
+SECTION_LABEL_Y = -44
 
 
 class DraggableNoteItem(QGraphicsTextItem):
@@ -119,6 +121,7 @@ class PlaybackWindow(QMainWindow):
 
         self.scene = QGraphicsScene()
         self._render_string_lines()
+        self._render_labels()
         self._render_notes()
 
         self.view = SeekableView(self.scene, self)
@@ -191,6 +194,32 @@ class PlaybackWindow(QMainWindow):
             line = QGraphicsLineItem(0, y, total_width, y)
             line.setPen(QPen(QColor("lightgray"), 1))
             self.scene.addItem(line)
+
+    def _render_labels(self) -> None:
+        # Multiple chords can share a measure (a wide measure with several
+        # chord changes) -- spread them across the measure's span instead of
+        # stacking them all at its start.
+        by_measure: dict[int, list[str]] = {}
+        for measure_index, text in self.piece.chord_names:
+            by_measure.setdefault(measure_index, []).append(text)
+
+        for measure_index, texts in by_measure.items():
+            start_ms, end_ms = measure_time_bounds_ms(self.piece, measure_index)
+            for i, text in enumerate(texts):
+                x = start_ms + i * (end_ms - start_ms) / len(texts)
+                item = QGraphicsTextItem(text)
+                item.setPos(x * PIXELS_PER_MS, CHORD_LABEL_Y)
+                self.scene.addItem(item)
+
+        for measure_index, text in self.piece.sections:
+            x, _ = measure_time_bounds_ms(self.piece, measure_index)
+            item = QGraphicsTextItem(text)
+            font = item.font()
+            font.setBold(True)
+            item.setFont(font)
+            item.setDefaultTextColor(QColor("darkblue"))
+            item.setPos(x * PIXELS_PER_MS, SECTION_LABEL_Y)
+            self.scene.addItem(item)
 
     def _render_notes(self) -> None:
         for item in getattr(self, "note_items", []):
