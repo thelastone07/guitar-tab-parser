@@ -12,8 +12,11 @@ the original plan got wrong:
 
 from __future__ import annotations
 
+import bisect
 from statistics import mean, median
 from typing import Callable, TypeVar
+
+from guitar_tabs.schema import Measure, NoteEvent, Technique
 
 # A barline rect's top/bottom must match the staff's line span within this
 # many points to count as a barline for that staff (excludes taller rects,
@@ -27,6 +30,15 @@ MAX_BARLINE_WIDTH = 5.0
 # from the eng review -- a fixed pixel constant breaks across passages of
 # different note density.
 CHORD_TOLERANCE_FRACTION_OF_MEDIAN_GAP = 0.3
+
+# Adjacent digit characters closer together than this (in points) are part
+# of the same multi-digit fret number (e.g. "12"), not two separate notes.
+# Calibrated from real measure-number digits in the fixture, which are 4.81pt
+# apart when part of the same number; comfortably below any real gap between
+# distinct notes/chords.
+DIGIT_MERGE_MAX_GAP = 8.0
+
+NOTE_CHARACTERS = frozenset("0123456789X")
 
 TAB_STAFF_LINE_COUNT = 6
 # How much the gaps between 6 candidate staff lines may vary and still count
@@ -147,3 +159,93 @@ def cluster_by_x_proximity(
     if current:
         clusters.append(current)
     return clusters
+
+
+def merge_digit_tokens(chars: list[dict]) -> list[tuple[float, str]]:
+    """Merge adjacent digit characters into multi-digit fret-number tokens
+    (e.g. '1' + '0' four points apart is fret 10, not frets 1 and 0). 'X'
+    (muted string) is always its own token -- it never merges with a digit.
+    Returns (x0_of_token, token_text) pairs sorted left to right."""
+    ordered = sorted(chars, key=lambda c: c["x0"])
+    tokens: list[tuple[float, str]] = []
+    current_x: float | None = None
+    current_text = ""
+    prev_x1: float | None = None
+
+    for c in ordered:
+        if c["text"] == "X":
+            if current_text:
+                tokens.append((current_x, current_text))
+                current_text = ""
+            tokens.append((c["x0"], "X"))
+            prev_x1 = c["x1"]
+            continue
+
+        adjacent_to_previous = (
+            current_text and prev_x1 is not None and (c["x0"] - prev_x1) <= DIGIT_MERGE_MAX_GAP
+        )
+        if adjacent_to_previous:
+            current_text += c["text"]
+        else:
+            if current_text:
+                tokens.append((current_x, current_text))
+            current_text = c["text"]
+            current_x = c["x0"]
+        prev_x1 = c["x1"]
+
+    if current_text:
+        tokens.append((current_x, current_text))
+    return tokens
+
+
+def extract_note_events_for_system(
+    chars: list[dict], staff_line_tops: tuple[float, ...]
+) -> tuple[NoteEvent, ...]:
+    """Build NoteEvents for one tab-staff system from its nearby characters.
+
+    Technique markers (hammer-on, pull-off, slide, bend) are drawn as vector
+    curves in this export format, not as text characters (confirmed by
+    inspection: curve objects exist near note positions, but no h/p/b/~ text
+    appears). Curve-based technique detection is not yet implemented, so
+    every note's techniques set is empty except DEAD_NOTE for muted ('X')
+    notes, which IS a plain text character.
+    """
+    note_chars = [c for c in chars if c["text"] in NOTE_CHARACTERS]
+
+    by_string: dict[int, list[dict]] = {}
+    for c in note_chars:
+        string_index = assign_string_index(c["top"], staff_line_tops)
+        by_string.setdefault(string_index, []).append(c)
+
+    notes: list[NoteEvent] = []
+    for string_index, string_chars in by_string.items():
+        for x, text in merge_digit_tokens(string_chars):
+            is_muted = text == "X"
+            notes.append(
+                NoteEvent(
+                    string=string_index,
+                    fret=None if is_muted else int(text),
+                    techniques=frozenset({Technique.DEAD_NOTE}) if is_muted else frozenset(),
+                    tied_to_previous=False,
+                    duration=None,
+                    source_x=x,
+                )
+            )
+
+    return tuple(sorted(notes, key=lambda n: n.source_x))
+
+
+def group_notes_into_measures(
+    notes: list[NoteEvent], barline_xs: list[float]
+) -> tuple[Measure, ...]:
+    """Split notes into measures using barline x-positions. Barline k is the
+    right-hand edge of measure k; a note at x falls into whichever measure
+    that puts it, found by bisecting the sorted barline list. len(barline_xs)
+    barlines produce len(barline_xs) + 1 measures (before the first barline
+    through after the last)."""
+    boundaries = sorted(barline_xs)
+    buckets: list[list[NoteEvent]] = [[] for _ in range(len(boundaries) + 1)]
+    for note in notes:
+        measure_index = bisect.bisect_left(boundaries, note.source_x)
+        buckets[measure_index].append(note)
+    return tuple(Measure(index=i, notes=tuple(bucket)) for i, bucket in enumerate(buckets))

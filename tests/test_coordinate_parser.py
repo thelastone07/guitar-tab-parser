@@ -4,10 +4,14 @@ from guitar_tabs.coordinate_parser import (
     assign_string_index,
     cluster_by_x_proximity,
     compute_adaptive_chord_tolerance,
+    extract_note_events_for_system,
     find_measure_boundaries,
     find_tab_staff_systems,
+    group_notes_into_measures,
+    merge_digit_tokens,
 )
 from guitar_tabs.detection import extract_page_signals
+from guitar_tabs.schema import Technique
 
 FIXTURE_PATH = "tests/fixtures/hikaru_nara_easy.pdf"
 
@@ -123,3 +127,87 @@ def test_find_tab_staff_systems_locates_all_four_systems_on_page4():
 
     assert len(systems) == 4
     assert [round(s[0], 1) for s in systems] == [242.2, 500.6, 769.5, 1057.5]
+
+
+def test_merge_digit_tokens_combines_adjacent_digits_into_one_fret_number():
+    # Real measure-number digits from the fixture: '1' then '0' 4.81pt apart
+    # is genuinely "10", not two separate fret-1 and fret-0 notes.
+    chars = [
+        {"text": "1", "x0": 82.9, "x1": 87.4},
+        {"text": "0", "x0": 87.7, "x1": 92.5},
+    ]
+
+    tokens = merge_digit_tokens(chars)
+
+    assert tokens == [(82.9, "10")]
+
+
+def test_merge_digit_tokens_keeps_far_apart_digits_separate():
+    chars = [
+        {"text": "3", "x0": 100.0, "x1": 104.5},
+        {"text": "5", "x0": 140.0, "x1": 144.5},
+    ]
+
+    tokens = merge_digit_tokens(chars)
+
+    assert tokens == [(100.0, "3"), (140.0, "5")]
+
+
+def test_merge_digit_tokens_never_merges_x_with_a_digit():
+    chars = [
+        {"text": "X", "x0": 50.0, "x1": 54.0},
+        {"text": "3", "x0": 55.0, "x1": 59.5},
+    ]
+
+    tokens = merge_digit_tokens(chars)
+
+    assert tokens == [(50.0, "X"), (55.0, "3")]
+
+
+def test_extract_note_events_for_system_reads_real_five_note_chord():
+    # Confirmed by direct inspection: page 0's first system has a genuine
+    # 5-string chord at x=346.7 (strings 1-5, frets 3,3,0,0,3 top-to-bottom)
+    # followed by a single fret-2 note on string 1 at x=382.2.
+    staff_tops = (412.1, 422.4, 432.6, 442.8, 453.0, 463.2)
+    with pdfplumber.open(FIXTURE_PATH) as pdf:
+        page = pdf.pages[0]
+        chars = [c for c in page.chars if 400 <= c["top"] <= 470]
+
+        notes = extract_note_events_for_system(chars, staff_tops)
+
+    def near(x, target, tol=0.5):
+        return abs(x - target) <= tol
+
+    chord = [n for n in notes if near(n.source_x, 346.7)]
+    chord_by_string = {n.string: n.fret for n in chord}
+    assert chord_by_string == {1: 3, 2: 3, 3: 0, 4: 0, 5: 3}
+
+    single = [n for n in notes if near(n.source_x, 382.2)]
+    assert len(single) == 1
+    assert single[0].string == 1
+    assert single[0].fret == 2
+
+    muted = [n for n in notes if near(n.source_x, 802.9)]
+    assert {n.string for n in muted} == {5, 6}
+    assert all(n.fret is None for n in muted)
+    assert all(Technique.DEAD_NOTE in n.techniques for n in muted)
+
+
+def test_group_notes_into_measures_splits_by_barline_position():
+    boundaries = [100.0, 200.0, 300.0]
+
+    def note(x):
+        return type(
+            "N", (), {"source_x": x, "string": 1, "fret": 0, "duration": None}
+        )()
+
+    notes = [note(50.0), note(150.0), note(180.0), note(250.0), note(350.0)]
+
+    measures = group_notes_into_measures(notes, boundaries)
+
+    assert len(measures) == 4
+    assert [n.source_x for n in measures[0].notes] == [50.0]
+    assert [n.source_x for n in measures[1].notes] == [150.0, 180.0]
+    assert [n.source_x for n in measures[2].notes] == [250.0]
+    assert [n.source_x for n in measures[3].notes] == [350.0]
+    assert [m.index for m in measures] == [0, 1, 2, 3]
