@@ -9,6 +9,7 @@ separate, not-yet-built concern.
 
 from __future__ import annotations
 
+import bisect
 from pathlib import Path
 
 import pdfplumber
@@ -22,6 +23,7 @@ from guitar_tabs.coordinate_parser import (
     group_notes_into_measures,
 )
 from guitar_tabs.detection import SourceType, classify_source_type, extract_page_signals
+from guitar_tabs.metadata_parser import extract_labels_above_system
 from guitar_tabs.schema import (
     CURRENT_SCHEMA_VERSION,
     Measure,
@@ -46,6 +48,8 @@ def parse_pdf(path: str, title: str | None = None) -> Piece:
     resolved_title = title or Path(path).stem
     all_measures: list[Measure] = []
     tempo_markers: list[TempoMarker] = []
+    chord_names: list[tuple[int, str]] = []
+    sections: list[tuple[int, str]] = []
 
     with pdfplumber.open(path) as pdf:
         for page in pdf.pages:
@@ -55,6 +59,7 @@ def parse_pdf(path: str, title: str | None = None) -> Piece:
 
             systems = find_tab_staff_systems(signals.horizontal_line_tops)
             page_tempo_readings = find_tempo_markings(page.chars)
+            page_words = page.extract_words(extra_attrs=["fontname"])
             system_starts: list[tuple[float, int]] = []
 
             for staff_tops in systems:
@@ -82,6 +87,14 @@ def parse_pdf(path: str, title: str | None = None) -> Piece:
                         )
                     )
 
+                chord_readings, section_readings = extract_labels_above_system(page_words, staff_top)
+                sorted_boundaries = sorted(boundaries)
+                for reading in chord_readings:
+                    local_index = bisect.bisect_left(sorted_boundaries, reading.x0)
+                    chord_names.append((base_index + local_index, reading.text))
+                for reading in section_readings:
+                    sections.append((base_index, reading.text))
+
             for reading in page_tempo_readings:
                 target_measure = _measure_index_after(reading.top, system_starts)
                 if target_measure is not None:
@@ -95,8 +108,8 @@ def parse_pdf(path: str, title: str | None = None) -> Piece:
         measures=tuple(all_measures),
         tempo_markers=tuple(tempo_markers),
         time_signature_markers=(TimeSignatureMarker(measure_index=0, numerator=4, denominator=4),),
-        chord_names=(),
-        sections=(),
+        chord_names=tuple(chord_names),
+        sections=tuple(sections),
     )
 
 

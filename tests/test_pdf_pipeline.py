@@ -41,3 +41,14 @@ def test_parse_pdf_uses_the_filename_as_title_by_default():
     piece = parse_pdf(FIXTURE_PATH)
 
     assert piece.title == "hikaru_nara_easy"
+
+
+def test_parse_pdf_extracts_the_real_intro_section_and_chord_names():
+    piece = parse_pdf(FIXTURE_PATH)
+
+    section_texts = [text for _, text in piece.sections]
+    assert "Intro" in section_texts
+
+    chord_texts = [text for _, text in piece.chord_names]
+    assert "Csus2" in chord_texts
+    assert "Em" in chord_texts
