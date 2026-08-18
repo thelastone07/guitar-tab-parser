@@ -53,6 +53,42 @@ def compute_timed_notes(piece: Piece) -> tuple[TimedNote, ...]:
     return tuple(timed)
 
 
+def compute_click_times_ms(piece: Piece) -> tuple[float, ...]:
+    """One click per quarter-note beat, at the same tempo/time-signature
+    resolution as compute_timed_notes, for the optional metronome track
+    (4.5) -- shares its clock with the playhead rather than a separate one."""
+    click_times: list[float] = []
+    cursor_ms = 0.0
+
+    for measure in piece.measures:
+        bpm = _active_value(measure.index, piece.tempo_markers, DEFAULT_BPM, key=lambda m: m.bpm)
+        time_signature = _active_value(
+            measure.index,
+            piece.time_signature_markers,
+            DEFAULT_TIME_SIGNATURE,
+            key=lambda m: (m.numerator, m.denominator),
+        )
+        duration_ms = _measure_duration_ms(measure, bpm, time_signature)
+        beat_count = _quarter_note_beat_count(measure, time_signature)
+        ms_per_beat = 60000.0 / bpm
+
+        beat = 0.0
+        while beat < beat_count - 1e-9:
+            click_times.append(cursor_ms + beat * ms_per_beat)
+            beat += 1.0
+
+        cursor_ms += duration_ms
+
+    return tuple(click_times)
+
+
+def _quarter_note_beat_count(measure: Measure, time_signature: tuple[int, int]) -> float:
+    if measure.beat_count_override is not None:
+        return float(measure.beat_count_override)
+    numerator, denominator = time_signature
+    return numerator * (4 / denominator)
+
+
 def _active_value(measure_index, markers, default, key):
     active = default
     for marker in sorted(markers, key=lambda m: m.measure_index):
@@ -63,11 +99,7 @@ def _active_value(measure_index, markers, default, key):
 
 
 def _measure_duration_ms(measure: Measure, bpm: float, time_signature: tuple[int, int]) -> float:
-    if measure.beat_count_override is not None:
-        quarter_note_beats = float(measure.beat_count_override)
-    else:
-        numerator, denominator = time_signature
-        quarter_note_beats = numerator * (4 / denominator)
+    quarter_note_beats = _quarter_note_beat_count(measure, time_signature)
     ms_per_quarter_note_beat = 60000.0 / bpm
     return quarter_note_beats * ms_per_quarter_note_beat
 

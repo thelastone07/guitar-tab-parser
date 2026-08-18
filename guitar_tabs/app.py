@@ -1,6 +1,6 @@
 """Minimal playback window: scrolling playhead over the parsed piece's timed
 notes, driven by AudioClock + PlaybackClock (a single shared clock for both
-the visual playhead and, later, the metronome click).
+the visual playhead and the optional metronome click).
 
 GUI/audio code has no meaningful pytest coverage -- it's verified by
 actually running the app. The logic it depends on (PlaybackClock,
@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QGraphicsLineItem,
     QGraphicsScene,
     QGraphicsTextItem,
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
 from guitar_tabs.audio_clock import AudioClock
 from guitar_tabs.pdf_pipeline import parse_pdf
 from guitar_tabs.playback_clock import PlaybackClock
-from guitar_tabs.timing_model import compute_timed_notes
+from guitar_tabs.timing_model import compute_click_times_ms, compute_timed_notes
 
 PIXELS_PER_MS = 0.15
 STRING_ROW_HEIGHT = 24
@@ -45,8 +46,11 @@ class PlaybackWindow(QMainWindow):
         self.setWindowTitle(f"Guitar Tab Playback — {piece.title}")
 
         self.timed_notes = compute_timed_notes(piece)
-        self.audio_clock = AudioClock()
         self.playback_clock = PlaybackClock()
+        self.audio_clock = AudioClock(
+            playback_clock=self.playback_clock,
+            click_times_ms=compute_click_times_ms(piece),
+        )
 
         self.scene = QGraphicsScene()
         self._render_notes()
@@ -66,10 +70,14 @@ class PlaybackWindow(QMainWindow):
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
         self.speed_label = QLabel("1.00x")
 
+        self.metronome_checkbox = QCheckBox("Metronome")
+        self.metronome_checkbox.toggled.connect(self._on_metronome_toggled)
+
         controls = QHBoxLayout()
         controls.addWidget(self.play_button)
         controls.addWidget(self.speed_slider)
         controls.addWidget(self.speed_label)
+        controls.addWidget(self.metronome_checkbox)
         controls.addStretch()
 
         central = QWidget()
@@ -107,6 +115,9 @@ class PlaybackWindow(QMainWindow):
         speed = slider_value / 100.0
         self.speed_label.setText(f"{speed:.2f}x")
         self.playback_clock.set_speed(speed, self.audio_clock.now_ms())
+
+    def _on_metronome_toggled(self, checked: bool) -> None:
+        self.audio_clock.metronome_enabled = checked
 
     def _on_tick(self) -> None:
         piece_ms = self.playback_clock.piece_time_ms(self.audio_clock.now_ms())

@@ -1,3 +1,5 @@
+from fractions import Fraction
+
 from guitar_tabs.pdf_pipeline import parse_pdf
 from guitar_tabs.schema import (
     CURRENT_SCHEMA_VERSION,
@@ -7,7 +9,7 @@ from guitar_tabs.schema import (
     TempoMarker,
     TimeSignatureMarker,
 )
-from guitar_tabs.timing_model import compute_timed_notes
+from guitar_tabs.timing_model import compute_click_times_ms, compute_timed_notes
 
 FIXTURE_PATH = "tests/fixtures/hikaru_nara_easy.pdf"
 
@@ -145,3 +147,47 @@ def test_compute_timed_notes_on_real_parsed_piece_produces_increasing_positive_t
     # duration at 130 BPM (4 beats), not at time zero.
     expected_first_note_ms = 4 * (60000.0 / 130.0)
     assert timed[0].start_ms == expected_first_note_ms
+
+
+def test_compute_click_times_places_one_click_per_beat_at_4_4_120bpm():
+    piece = _piece(
+        measures=[
+            Measure(index=0, notes=(_note(source_x=0.0),)),
+            Measure(index=1, notes=(_note(source_x=0.0),)),
+        ],
+        tempo_markers=[TempoMarker(measure_index=0, bpm=120.0)],
+    )
+
+    clicks = compute_click_times_ms(piece)
+
+    assert clicks == (0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0)
+
+
+def test_compute_click_times_respects_time_signature():
+    # 3/4 at 120 BPM: 3 clicks per measure, 500ms apart.
+    piece = _piece(
+        measures=[Measure(index=0, notes=())],
+        tempo_markers=[TempoMarker(measure_index=0, bpm=120.0)],
+        time_sig_markers=[TimeSignatureMarker(measure_index=0, numerator=3, denominator=4)],
+    )
+
+    clicks = compute_click_times_ms(piece)
+
+    assert clicks == (0.0, 500.0, 1000.0)
+
+
+def test_compute_click_times_handles_a_pickup_measure():
+    # A quarter-beat pickup measure gets exactly one click, at its start.
+    piece = _piece(
+        measures=[
+            Measure(index=0, notes=(), is_pickup=True, beat_count_override=Fraction(1, 4)),
+            Measure(index=1, notes=()),
+        ],
+        tempo_markers=[TempoMarker(measure_index=0, bpm=120.0)],
+    )
+
+    clicks = compute_click_times_ms(piece)
+
+    pickup_duration_ms = 0.25 * (60000.0 / 120.0)
+    assert clicks[0] == 0.0
+    assert clicks[1] == pickup_duration_ms  # first click of measure 1
