@@ -1,4 +1,4 @@
-"""Minimal playback window: scrolling playhead over the parsed piece's timed
+r"""Minimal playback window: scrolling playhead over the parsed piece's timed
 notes, driven by AudioClock + PlaybackClock (a single shared clock for both
 the visual playhead and the optional metronome click).
 
@@ -86,6 +86,23 @@ class DraggableNoteItem(QGraphicsTextItem):
         self.window.apply_manual_timing_override(self.measure_index, self.note, new_start_ms)
 
 
+class SeekableView(QGraphicsView):
+    """Clicking anywhere that isn't a note (a string line, or empty space)
+    seeks the playhead there. Clicking a note is left alone so dragging it
+    still works."""
+
+    def __init__(self, scene, window: "PlaybackWindow"):
+        super().__init__(scene)
+        self.window = window
+
+    def mousePressEvent(self, event) -> None:
+        clicked_item = self.itemAt(event.pos())
+        if not isinstance(clicked_item, DraggableNoteItem):
+            scene_pos = self.mapToScene(event.pos())
+            self.window.seek_to_x(scene_pos.x())
+        super().mousePressEvent(event)
+
+
 class PlaybackWindow(QMainWindow):
     def __init__(self, piece, save_path: str | None = None):
         super().__init__()
@@ -101,9 +118,10 @@ class PlaybackWindow(QMainWindow):
         )
 
         self.scene = QGraphicsScene()
+        self._render_string_lines()
         self._render_notes()
 
-        self.view = QGraphicsView(self.scene)
+        self.view = SeekableView(self.scene, self)
 
         self.playhead = QGraphicsLineItem(0, 0, 0, 6 * STRING_ROW_HEIGHT)
         self.playhead.setPen(QPen(QColor("red"), 2))
@@ -111,6 +129,9 @@ class PlaybackWindow(QMainWindow):
 
         self.play_button = QPushButton("Play")
         self.play_button.clicked.connect(self._toggle_play)
+
+        self.restart_button = QPushButton("⏮ Restart")
+        self.restart_button.clicked.connect(self._restart)
 
         self.speed_slider = QSlider(Qt.Orientation.Horizontal)
         self.speed_slider.setRange(25, 150)  # 0.25x-1.50x, plan section 4.4
@@ -136,6 +157,7 @@ class PlaybackWindow(QMainWindow):
         self.loop_end_spinbox.valueChanged.connect(self._on_loop_changed)
 
         controls = QHBoxLayout()
+        controls.addWidget(self.restart_button)
         controls.addWidget(self.play_button)
         controls.addWidget(self.speed_slider)
         controls.addWidget(self.speed_label)
@@ -159,6 +181,16 @@ class PlaybackWindow(QMainWindow):
         self.refresh_timer.start(UI_REFRESH_MS)
 
         self.audio_clock.start()
+
+    def _render_string_lines(self) -> None:
+        last_measure_index = max((m.index for m in self.piece.measures), default=0)
+        _, total_ms = measure_time_bounds_ms(self.piece, last_measure_index)
+        total_width = total_ms * PIXELS_PER_MS + 100  # margin past the last measure
+        for string in range(6):
+            y = string * STRING_ROW_HEIGHT
+            line = QGraphicsLineItem(0, y, total_width, y)
+            line.setPen(QPen(QColor("lightgray"), 1))
+            self.scene.addItem(line)
 
     def _render_notes(self) -> None:
         for item in getattr(self, "note_items", []):
@@ -207,6 +239,14 @@ class PlaybackWindow(QMainWindow):
 
     def _on_metronome_toggled(self, checked: bool) -> None:
         self.audio_clock.metronome_enabled = checked
+
+    def _restart(self) -> None:
+        self.seek_to_x(0.0)
+
+    def seek_to_x(self, x: float) -> None:
+        piece_ms = max(0.0, x / PIXELS_PER_MS)
+        self.playback_clock.seek(piece_ms, self.audio_clock.now_ms())
+        self._on_tick()
 
     def _on_save_clicked(self) -> None:
         if self.save_path is None:
