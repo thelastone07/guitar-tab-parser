@@ -5,7 +5,9 @@ from guitar_tabs.coordinate_parser import (
     cluster_by_x_proximity,
     compute_adaptive_chord_tolerance,
     find_measure_boundaries,
+    find_tab_staff_systems,
 )
+from guitar_tabs.detection import extract_page_signals
 
 FIXTURE_PATH = "tests/fixtures/hikaru_nara_easy.pdf"
 
@@ -95,3 +97,29 @@ def test_cluster_by_x_proximity_keeps_distinct_notes_separate_at_zero_tolerance(
     clusters = cluster_by_x_proximity(notes, x_of=lambda n: n["x"], tolerance=0.0)
 
     assert len(clusters) == 3
+
+
+def test_find_tab_staff_systems_locates_all_three_systems_on_page0():
+    # Page 0 has a decoy: a standard-notation-adjacent 6-line group at
+    # 331.9-366.0 (gap ~6.8) that is NOT a tab staff -- only the wider-gapped
+    # (~10.2) groups are real 6-string tab staves. Confirmed by direct
+    # inspection of the real fixture.
+    with pdfplumber.open(FIXTURE_PATH) as pdf:
+        signals = extract_page_signals(pdf.pages[0])
+
+    systems = find_tab_staff_systems(signals.horizontal_line_tops)
+
+    assert len(systems) == 3
+    assert [round(s[0], 1) for s in systems] == [412.1, 671.2, 917.1]
+    for system in systems:
+        assert len(system) == 6
+
+
+def test_find_tab_staff_systems_locates_all_four_systems_on_page4():
+    with pdfplumber.open(FIXTURE_PATH) as pdf:
+        signals = extract_page_signals(pdf.pages[4])
+
+    systems = find_tab_staff_systems(signals.horizontal_line_tops)
+
+    assert len(systems) == 4
+    assert [round(s[0], 1) for s in systems] == [242.2, 500.6, 769.5, 1057.5]
