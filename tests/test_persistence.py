@@ -30,6 +30,7 @@ def _sample_piece() -> Piece:
                         tied_to_previous=True,
                         duration=Fraction(1, 3),
                         source_x=346.7,
+                        timestamp_override_ms=1900.5,
                     ),
                     NoteEvent(
                         string=6,

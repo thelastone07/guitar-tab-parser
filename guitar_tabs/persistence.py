@@ -29,6 +29,7 @@ def _note_event_to_dict(note: NoteEvent) -> dict:
         "tied_to_previous": note.tied_to_previous,
         "duration": _fraction_to_list(note.duration),
         "source_x": note.source_x,
+        "timestamp_override_ms": note.timestamp_override_ms,
     }
 
 
@@ -40,6 +41,7 @@ def _note_event_from_dict(data: dict) -> NoteEvent:
         tied_to_previous=data["tied_to_previous"],
         duration=_fraction_from_list(data["duration"]),
         source_x=data["source_x"],
+        timestamp_override_ms=data["timestamp_override_ms"],
     )
 
 

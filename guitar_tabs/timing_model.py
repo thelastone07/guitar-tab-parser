@@ -11,9 +11,10 @@ relative to the first and last note in their measure, matching the plan's
 description of the embedded-tempo tier ("assign timestamps ... using measure
 position"). This is an approximation, not true rhythm parsing: a measure
 that starts with a rest before its first note will place that first note at
-the measure's start rather than after the rest. The plan's per-note manual
-nudge (4.4, not yet built) is the intended fix for passages where this is
-visibly wrong.
+the measure's start rather than after the rest. NoteEvent.timestamp_override_ms
+(plan 4.4's per-note manual nudge, set via the correction UI's drag-to-adjust)
+is the intended fix for passages where this is visibly wrong -- when set, it
+takes precedence over the proportional calculation for that note only.
 """
 
 from __future__ import annotations
@@ -133,11 +134,13 @@ def _timed_notes_for_measure(measure: Measure, cursor_ms: float, duration_ms: fl
 
     timed = []
     for note in measure.notes:
-        if spans_a_range and note.source_x is not None:
-            fraction = (note.source_x - min(xs)) / (max(xs) - min(xs))
+        if note.timestamp_override_ms is not None:
+            start_ms = note.timestamp_override_ms
         else:
-            fraction = 0.0
-        timed.append(
-            TimedNote(note=note, measure_index=measure.index, start_ms=cursor_ms + fraction * duration_ms)
-        )
+            if spans_a_range and note.source_x is not None:
+                fraction = (note.source_x - min(xs)) / (max(xs) - min(xs))
+            else:
+                fraction = 0.0
+            start_ms = cursor_ms + fraction * duration_ms
+        timed.append(TimedNote(note=note, measure_index=measure.index, start_ms=start_ms))
     return timed

@@ -63,6 +63,29 @@ def test_note_event_supports_tie_and_fractional_tuplet_duration():
     assert Technique.HAMMER_ON in tied_triplet_note.techniques
 
 
+def test_note_event_timestamp_override_defaults_to_none_and_can_be_set():
+    auto_note = NoteEvent(
+        string=1,
+        fret=3,
+        techniques=frozenset(),
+        tied_to_previous=False,
+        duration=None,
+        source_x=100.0,
+    )
+    manually_corrected_note = NoteEvent(
+        string=1,
+        fret=3,
+        techniques=frozenset(),
+        tied_to_previous=False,
+        duration=None,
+        source_x=100.0,
+        timestamp_override_ms=1234.5,
+    )
+
+    assert auto_note.timestamp_override_ms is None
+    assert manually_corrected_note.timestamp_override_ms == 1234.5
+
+
 def test_note_event_rest_has_no_fret():
     rest = NoteEvent(
         string=None,

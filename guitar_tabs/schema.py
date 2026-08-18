@@ -41,6 +41,11 @@ class NoteEvent:
     # Original PDF x-coordinate, kept for debugging/re-clustering. None for
     # notes sourced from a native Guitar Pro file or manual entry.
     source_x: float | None
+    # Absolute piece-time ms set by the user via the correction UI's
+    # drag-to-adjust (plan 4.4), overriding the timing model's automatic
+    # x-position-proportional placement for this note only. None means use
+    # the automatic placement.
+    timestamp_override_ms: float | None = None
 
 
 @dataclass(frozen=True)

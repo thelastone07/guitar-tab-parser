@@ -119,6 +119,43 @@ def test_notes_distribute_proportionally_to_x_position_within_a_measure():
     assert by_x[50.0] == 1000.0  # halfway through the 2000ms measure
 
 
+def test_timestamp_override_takes_precedence_over_proportional_placement():
+    piece = _piece(
+        measures=[
+            Measure(
+                index=0,
+                notes=(
+                    _note(source_x=0.0),
+                    _note(source_x=100.0),
+                ),
+            )
+        ],
+        tempo_markers=[TempoMarker(measure_index=0, bpm=120.0)],
+    )
+    # Manually correct the second note to 250ms instead of its computed
+    # proportional position (which would be 2000ms, the end of the measure).
+    overridden_note = piece.measures[0].notes[1]
+    corrected = NoteEvent(
+        string=overridden_note.string,
+        fret=overridden_note.fret,
+        techniques=overridden_note.techniques,
+        tied_to_previous=overridden_note.tied_to_previous,
+        duration=overridden_note.duration,
+        source_x=overridden_note.source_x,
+        timestamp_override_ms=250.0,
+    )
+    piece = _piece(
+        measures=[Measure(index=0, notes=(piece.measures[0].notes[0], corrected))],
+        tempo_markers=[TempoMarker(measure_index=0, bpm=120.0)],
+    )
+
+    timed = compute_timed_notes(piece)
+
+    by_x = {t.note.source_x: t.start_ms for t in timed}
+    assert by_x[0.0] == 0.0  # unaffected sibling note still computed normally
+    assert by_x[100.0] == 250.0  # overridden note uses the manual value
+
+
 def test_time_signature_change_affects_measure_duration():
     # 3/4 at 120 BPM = 3 beats * 500ms = 1500ms, not the 4/4 default.
     piece = _piece(
