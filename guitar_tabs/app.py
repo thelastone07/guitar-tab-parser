@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPen
@@ -32,7 +33,8 @@ from PySide6.QtWidgets import (
 )
 
 from guitar_tabs.audio_clock import AudioClock
-from guitar_tabs.pdf_pipeline import parse_pdf
+from guitar_tabs.pdf_pipeline import PARSER_VERSION, parse_pdf
+from guitar_tabs.persistence import is_stale, load_piece, save_piece
 from guitar_tabs.playback_clock import PlaybackClock
 from guitar_tabs.timing_model import (
     compute_click_times_ms,
@@ -46,11 +48,12 @@ UI_REFRESH_MS = 16  # ~60fps redraw of the playhead; not the timing source
 
 
 class PlaybackWindow(QMainWindow):
-    def __init__(self, piece):
+    def __init__(self, piece, save_path: str | None = None):
         super().__init__()
         self.setWindowTitle(f"Guitar Tab Playback — {piece.title}")
 
         self.piece = piece
+        self.save_path = save_path
         self.timed_notes = compute_timed_notes(piece)
         self.playback_clock = PlaybackClock()
         self.audio_clock = AudioClock(
@@ -79,6 +82,9 @@ class PlaybackWindow(QMainWindow):
         self.metronome_checkbox = QCheckBox("Metronome")
         self.metronome_checkbox.toggled.connect(self._on_metronome_toggled)
 
+        self.save_button = QPushButton("Save")
+        self.save_button.clicked.connect(self._on_save_clicked)
+
         last_measure_index = max((m.index for m in piece.measures), default=0)
         self.loop_checkbox = QCheckBox("Loop")
         self.loop_checkbox.toggled.connect(self._on_loop_changed)
@@ -100,6 +106,7 @@ class PlaybackWindow(QMainWindow):
         controls.addWidget(self.loop_start_spinbox)
         controls.addWidget(QLabel("to"))
         controls.addWidget(self.loop_end_spinbox)
+        controls.addWidget(self.save_button)
         controls.addStretch()
 
         central = QWidget()
@@ -141,6 +148,11 @@ class PlaybackWindow(QMainWindow):
     def _on_metronome_toggled(self, checked: bool) -> None:
         self.audio_clock.metronome_enabled = checked
 
+    def _on_save_clicked(self) -> None:
+        if self.save_path is None:
+            return
+        save_piece(self.piece, self.save_path)
+
     def _on_loop_changed(self) -> None:
         if not self.loop_checkbox.isChecked():
             self.playback_clock.set_loop(None, None)
@@ -163,10 +175,21 @@ def main() -> None:
     parser.add_argument("pdf_path")
     args = parser.parse_args()
 
-    piece = parse_pdf(args.pdf_path)
+    save_path = str(Path(args.pdf_path).with_suffix(".guitartab.json"))
+
+    if Path(save_path).exists():
+        piece = load_piece(save_path)
+        if is_stale(piece, PARSER_VERSION):
+            print(
+                f"Note: this piece was parsed with an older version "
+                f"({piece.parser_version} vs {PARSER_VERSION}). "
+                f"Delete {save_path} and reopen to re-import with the current parser."
+            )
+    else:
+        piece = parse_pdf(args.pdf_path)
 
     app = QApplication(sys.argv)
-    window = PlaybackWindow(piece)
+    window = PlaybackWindow(piece, save_path=save_path)
     window.resize(1000, 300)
     window.show()
     sys.exit(app.exec())
