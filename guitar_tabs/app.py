@@ -10,6 +10,7 @@ compute_timed_notes, frames_to_ms) is unit tested separately.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QGraphicsItem,
     QGraphicsLineItem,
     QGraphicsScene,
     QGraphicsTextItem,
@@ -45,6 +47,32 @@ from guitar_tabs.timing_model import (
 PIXELS_PER_MS = 0.15
 STRING_ROW_HEIGHT = 24
 UI_REFRESH_MS = 16  # ~60fps redraw of the playhead; not the timing source
+MANUALLY_CORRECTED_COLOR = QColor("darkorange")
+
+
+class DraggableNoteItem(QGraphicsTextItem):
+    """A rendered note the user can drag horizontally to correct its
+    timing (plan 4.4's per-note manual nudge). Vertical movement is locked
+    -- string assignment isn't something dragging should change."""
+
+    def __init__(self, text: str, measure_index: int, note, fixed_y: float, window: "PlaybackWindow"):
+        super().__init__(text)
+        self.measure_index = measure_index
+        self.note = note
+        self.fixed_y = fixed_y
+        self.window = window
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange:
+            value.setY(self.fixed_y)
+        return super().itemChange(change, value)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        new_start_ms = max(0.0, self.pos().x() / PIXELS_PER_MS)
+        self.window.apply_manual_timing_override(self.measure_index, self.note, new_start_ms)
 
 
 class PlaybackWindow(QMainWindow):
@@ -122,14 +150,35 @@ class PlaybackWindow(QMainWindow):
         self.audio_clock.start()
 
     def _render_notes(self) -> None:
+        for item in getattr(self, "note_items", []):
+            self.scene.removeItem(item)
+        self.note_items = []
+
         for timed_note in self.timed_notes:
             x = timed_note.start_ms * PIXELS_PER_MS
             string = timed_note.note.string or 1
             y = (string - 1) * STRING_ROW_HEIGHT
             text = "X" if timed_note.note.fret is None else str(timed_note.note.fret)
-            item = QGraphicsTextItem(text)
+            item = DraggableNoteItem(text, timed_note.measure_index, timed_note.note, y, self)
+            if timed_note.note.timestamp_override_ms is not None:
+                item.setDefaultTextColor(MANUALLY_CORRECTED_COLOR)
             item.setPos(x, y)
             self.scene.addItem(item)
+            self.note_items.append(item)
+
+    def apply_manual_timing_override(self, measure_index: int, old_note, new_start_ms: float) -> None:
+        measure = self.piece.measures[measure_index]
+        new_notes = tuple(
+            dataclasses.replace(n, timestamp_override_ms=new_start_ms) if n is old_note else n
+            for n in measure.notes
+        )
+        new_measure = dataclasses.replace(measure, notes=new_notes)
+        new_measures = tuple(
+            new_measure if m.index == measure_index else m for m in self.piece.measures
+        )
+        self.piece = dataclasses.replace(self.piece, measures=new_measures)
+        self.timed_notes = compute_timed_notes(self.piece)
+        self._render_notes()
 
     def _toggle_play(self) -> None:
         now = self.audio_clock.now_ms()
