@@ -3,6 +3,7 @@ import pdfplumber
 from guitar_tabs.coordinate_parser import (
     assign_string_index,
     cluster_by_x_proximity,
+    collapse_close_boundaries,
     compute_adaptive_chord_tolerance,
     extract_note_events_for_system,
     find_measure_boundaries,
@@ -236,3 +237,21 @@ def test_find_tempo_markings_ignores_unrelated_equals_signs():
     readings = find_tempo_markings(chars)
 
     assert readings == []
+
+
+def test_collapse_close_boundaries_merges_the_real_double_barline():
+    # The real page 0 system 1 double barline (312.9, 316.7) is 3.8pt apart
+    # -- visually one boundary, not two separate measure ends.
+    boundaries = [312.901, 316.716, 624.0503, 857.6205]
+
+    collapsed = collapse_close_boundaries(boundaries, min_gap=10.0)
+
+    assert collapsed == [316.716, 624.0503, 857.6205]
+
+
+def test_collapse_close_boundaries_leaves_well_separated_boundaries_alone():
+    boundaries = [100.0, 300.0, 500.0]
+
+    collapsed = collapse_close_boundaries(boundaries, min_gap=10.0)
+
+    assert collapsed == boundaries

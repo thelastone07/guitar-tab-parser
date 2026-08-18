@@ -275,6 +275,21 @@ def find_tempo_markings(chars: list[dict]) -> list[TempoReading]:
     return readings
 
 
+def collapse_close_boundaries(boundaries: list[float], min_gap: float) -> list[float]:
+    """Merge barlines closer together than `min_gap` into one boundary,
+    keeping the later of each close pair. A double barline (e.g. a repeat
+    mark) is visually one boundary, not two separate measure ends -- without
+    this, the tiny gap between them becomes a spurious near-empty measure."""
+    ordered = sorted(boundaries)
+    collapsed: list[float] = []
+    for x in ordered:
+        if collapsed and (x - collapsed[-1]) < min_gap:
+            collapsed[-1] = x
+        else:
+            collapsed.append(x)
+    return collapsed
+
+
 def group_notes_into_measures(
     notes: list[NoteEvent], barline_xs: list[float]
 ) -> tuple[Measure, ...]:
