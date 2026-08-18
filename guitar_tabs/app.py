@@ -1,0 +1,133 @@
+"""Minimal playback window: scrolling playhead over the parsed piece's timed
+notes, driven by AudioClock + PlaybackClock (a single shared clock for both
+the visual playhead and, later, the metronome click).
+
+GUI/audio code has no meaningful pytest coverage -- it's verified by
+actually running the app. The logic it depends on (PlaybackClock,
+compute_timed_notes, frames_to_ms) is unit tested separately.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QPen
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsLineItem,
+    QGraphicsScene,
+    QGraphicsTextItem,
+    QGraphicsView,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from guitar_tabs.audio_clock import AudioClock
+from guitar_tabs.pdf_pipeline import parse_pdf
+from guitar_tabs.playback_clock import PlaybackClock
+from guitar_tabs.timing_model import compute_timed_notes
+
+PIXELS_PER_MS = 0.15
+STRING_ROW_HEIGHT = 24
+UI_REFRESH_MS = 16  # ~60fps redraw of the playhead; not the timing source
+
+
+class PlaybackWindow(QMainWindow):
+    def __init__(self, piece):
+        super().__init__()
+        self.setWindowTitle(f"Guitar Tab Playback — {piece.title}")
+
+        self.timed_notes = compute_timed_notes(piece)
+        self.audio_clock = AudioClock()
+        self.playback_clock = PlaybackClock()
+
+        self.scene = QGraphicsScene()
+        self._render_notes()
+
+        self.view = QGraphicsView(self.scene)
+
+        self.playhead = QGraphicsLineItem(0, 0, 0, 6 * STRING_ROW_HEIGHT)
+        self.playhead.setPen(QPen(QColor("red"), 2))
+        self.scene.addItem(self.playhead)
+
+        self.play_button = QPushButton("Play")
+        self.play_button.clicked.connect(self._toggle_play)
+
+        self.speed_slider = QSlider(Qt.Orientation.Horizontal)
+        self.speed_slider.setRange(25, 150)  # 0.25x-1.50x, plan section 4.4
+        self.speed_slider.setValue(100)
+        self.speed_slider.valueChanged.connect(self._on_speed_changed)
+        self.speed_label = QLabel("1.00x")
+
+        controls = QHBoxLayout()
+        controls.addWidget(self.play_button)
+        controls.addWidget(self.speed_slider)
+        controls.addWidget(self.speed_label)
+        controls.addStretch()
+
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.addLayout(controls)
+        layout.addWidget(self.view)
+        self.setCentralWidget(central)
+
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self._on_tick)
+        self.refresh_timer.start(UI_REFRESH_MS)
+
+        self.audio_clock.start()
+
+    def _render_notes(self) -> None:
+        for timed_note in self.timed_notes:
+            x = timed_note.start_ms * PIXELS_PER_MS
+            string = timed_note.note.string or 1
+            y = (string - 1) * STRING_ROW_HEIGHT
+            text = "X" if timed_note.note.fret is None else str(timed_note.note.fret)
+            item = QGraphicsTextItem(text)
+            item.setPos(x, y)
+            self.scene.addItem(item)
+
+    def _toggle_play(self) -> None:
+        now = self.audio_clock.now_ms()
+        if self.playback_clock.is_running:
+            self.playback_clock.pause(now)
+            self.play_button.setText("Play")
+        else:
+            self.playback_clock.play(now)
+            self.play_button.setText("Pause")
+
+    def _on_speed_changed(self, slider_value: int) -> None:
+        speed = slider_value / 100.0
+        self.speed_label.setText(f"{speed:.2f}x")
+        self.playback_clock.set_speed(speed, self.audio_clock.now_ms())
+
+    def _on_tick(self) -> None:
+        piece_ms = self.playback_clock.piece_time_ms(self.audio_clock.now_ms())
+        x = piece_ms * PIXELS_PER_MS
+        self.playhead.setLine(x, 0, x, 6 * STRING_ROW_HEIGHT)
+        self.view.centerOn(x, 3 * STRING_ROW_HEIGHT)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Play back a parsed guitar tab PDF.")
+    parser.add_argument("pdf_path")
+    args = parser.parse_args()
+
+    piece = parse_pdf(args.pdf_path)
+
+    app = QApplication(sys.argv)
+    window = PlaybackWindow(piece)
+    window.resize(1000, 300)
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
