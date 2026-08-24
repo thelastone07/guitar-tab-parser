@@ -30,6 +30,7 @@ from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QFileDialog,
     QGraphicsItem,
     QGraphicsLineItem,
     QGraphicsScene,
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QSlider,
     QSpinBox,
@@ -300,24 +302,44 @@ class PlaybackWindow(QMainWindow):
 
 
 def main() -> None:
+    # pdf_path is optional: double-clicking the packaged exe (no command
+    # line) must not crash. A --windowed PyInstaller build has no console to
+    # show an argparse error or a print() on, so a required-argument error
+    # there is silent -- the window just never appears. A file-picker
+    # fallback is what makes double-click-to-run actually work.
     parser = argparse.ArgumentParser(description="Play back a parsed guitar tab PDF.")
-    parser.add_argument("pdf_path")
+    parser.add_argument("pdf_path", nargs="?", default=None)
     args = parser.parse_args()
 
-    save_path = str(Path(args.pdf_path).with_suffix(".guitartab.json"))
+    app = QApplication(sys.argv)
+
+    pdf_path = args.pdf_path
+    if pdf_path is None:
+        pdf_path, _ = QFileDialog.getOpenFileName(
+            None, "Open Guitar Tab PDF", "", "PDF files (*.pdf)"
+        )
+        if not pdf_path:
+            return  # user cancelled the picker
+
+    save_path = str(Path(pdf_path).with_suffix(".guitartab.json"))
 
     if Path(save_path).exists():
         piece = load_piece(save_path)
         if is_stale(piece, PARSER_VERSION):
-            print(
-                f"Note: this piece was parsed with an older version "
-                f"({piece.parser_version} vs {PARSER_VERSION}). "
-                f"Delete {save_path} and reopen to re-import with the current parser."
+            QMessageBox.information(
+                None,
+                "Older parser version",
+                f"This piece was parsed with an older version "
+                f"({piece.parser_version} vs {PARSER_VERSION}).\n\n"
+                f"Delete {save_path} and reopen to re-import with the current parser.",
             )
     else:
-        piece = parse_pdf(args.pdf_path)
+        try:
+            piece = parse_pdf(pdf_path)
+        except Exception as exc:  # noqa: BLE001 -- must not crash silently in a windowed build
+            QMessageBox.critical(None, "Could not open file", f"Failed to parse {pdf_path}:\n\n{exc}")
+            return
 
-    app = QApplication(sys.argv)
     window = PlaybackWindow(piece, save_path=save_path)
     window.resize(1000, 300)
     window.show()
