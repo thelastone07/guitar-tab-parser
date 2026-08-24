@@ -70,11 +70,16 @@ class DraggableNoteItem(QGraphicsTextItem):
     timing (plan 4.4's per-note manual nudge). Vertical movement is locked
     -- string assignment isn't something dragging should change."""
 
-    def __init__(self, text: str, measure_index: int, note, fixed_y: float, window: "PlaybackWindow"):
-        super().__init__(text)
+    def __init__(self, text: str, measure_index: int, note, string_row_y: float, window: "PlaybackWindow"):
+        super().__init__()
+        # A white background so the number visually breaks the string line
+        # it sits on, instead of floating below it (matches real tab).
+        self.setHtml(f'<span style="background-color: white;">{text}</span>')
         self.measure_index = measure_index
         self.note = note
-        self.fixed_y = fixed_y
+        # Center the text vertically on its string line rather than
+        # dropping its top-left corner there.
+        self.fixed_y = string_row_y - self.boundingRect().height() / 2
         self.window = window
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
@@ -123,6 +128,7 @@ class PlaybackWindow(QMainWindow):
 
         self.scene = QGraphicsScene()
         self._render_string_lines()
+        self._render_barlines()
         self._render_labels()
         self._render_notes()
 
@@ -197,6 +203,14 @@ class PlaybackWindow(QMainWindow):
             line.setPen(QPen(QColor("lightgray"), 1))
             self.scene.addItem(line)
 
+    def _render_barlines(self) -> None:
+        for measure in self.piece.measures:
+            _, end_ms = measure_time_bounds_ms(self.piece, measure.index)
+            x = end_ms * PIXELS_PER_MS
+            line = QGraphicsLineItem(x, 0, x, 6 * STRING_ROW_HEIGHT)
+            line.setPen(QPen(QColor("black"), 1))
+            self.scene.addItem(line)
+
     def _render_labels(self) -> None:
         # Multiple chords can share a measure (a wide measure with several
         # chord changes) -- spread them across the measure's span instead of
@@ -236,7 +250,7 @@ class PlaybackWindow(QMainWindow):
             item = DraggableNoteItem(text, timed_note.measure_index, timed_note.note, y, self)
             if timed_note.note.timestamp_override_ms is not None:
                 item.setDefaultTextColor(MANUALLY_CORRECTED_COLOR)
-            item.setPos(x, y)
+            item.setPos(x, item.fixed_y)
             self.scene.addItem(item)
             self.note_items.append(item)
 
